@@ -1,0 +1,21 @@
+# MoreBounce Continuous R01 — Suno capability qualification
+
+Read-only review, December 18, 2026. Continues the [R00 audit](MOREBOUNCE_CONTINUOUS_R00.md) at merged source `500e42bd7ebf41328abf6ec2f54634065c170fa6`. This is a capability record, not an integration or streaming approval.
+
+| Question | Evidence | MoreBounceLabs decision |
+| --- | --- | --- |
+| External client authentication | [Official Suno MCP setup](https://help.suno.com/en/articles/14551425) documents separate Suno sign-in/authorization for supported MCP clients. A scoped read with `visibility: public` and a one-item cap returned one completed existing-library entry with duration and a song-page link. The connector documents a library-read scope. | **Observed in the connected client only.** No transferable site authorization, anonymous library API or browser credential was established. |
+| Existing songs versus generated output | The connector's Retrieve Audio tool mentions an audio stream path in the context of newly generated clips reaching streaming status. The existing-library sample provided artwork and a song page, not a media stream field. | **Unqualified** for playback of existing catalog songs in a standalone site. Do not substitute page or artwork URLs for streams or assume the generated-output path covers the catalog. |
+| Public/private and rights | [Suno playlist notes](https://suno.com/release-notes/playlists) describe sharing a link. [Suno Terms](https://suno.com/terms) and [distribution help](https://help.suno.com/en/articles/2410177-can-i-distribute-my-songs-to-spotify-etc) address use of output separately from connector access. | Keep public and private records separate. Public visibility, a working connector, and plan status are not proof authorizing a stream relay or public hosting of a particular track. |
+| Range, CORS and expiry | No supported contract was found for this site's browser origin, HTTP byte-range seeking, signed URL lifetime or refresh. No media endpoint was called. | **Unverified.** Do not add a frontend secret, try undocumented CDN paths, or assume a proxy is allowed. |
+| Limits and credits | [Suno MCP FAQ](https://help.suno.com/en/articles/14486145) describes credit-funded creation, not a rate/lifetime or cost contract for a public listening service. | **Unverified** for public streaming. No creation, download, spend or load testing. |
+| Embeds and completion | The current app mounts a cross-origin song iframe. Suno documents playlist sharing, but this review found no supported playlist embed API, parent completion event, or autoplay/seek control contract. | Preserve manual embeds and external playlist links. Do not advance by estimated duration, infer `ended` from iframe traffic, or promise an embedded sequence. |
+| Fallback lanes | [Existing local Continuous Radio](RADIO_CONTINUOUS_LOCAL_R1.md) advances from real audio-element completion. R00 identified a separate house native HTTPS lane. | Local files are the first implementation option, using audio chosen by the listener; no upload. Artist-hosted audio is conditional on track-by-track rights, approved URLs and a browser pilot. No host selected or deployed. |
+
+## Design gate for R02
+
+Build a provider-neutral **metadata-only** adapter with fixtures and source provenance. Explicitly allowlist reviewed public fields; absent, contradictory or unknown visibility never enters the public projection. The catalog resolver must not convert visibility, a duration, a public track ID or a successful metadata read into playback eligibility. Keep curated albums unchanged and leave all direct provider API calls out of the public frontend.
+
+Reopen official-stream qualification only when Suno documents the intended standalone use, authentication, eligibility, completion contract, limits and rights. A separately approved pilot should then verify one known authorized source from the actual site origin, including range and failure behavior, before any ten-track acceptance run. Until then, only the local lane is available without a new distribution decision.
+
+No connector payloads, identifiers from the probe, private titles, signed URLs or credentials are included in this audit. Rollback removes the note only; no runtime or persistence changes were made.
