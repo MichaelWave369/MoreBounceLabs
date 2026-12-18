@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {createCatalogSync,normalizeSunoClip,normalizeTrack} from "../src/lib/catalog-bridge.mjs";
 import { readFileSync } from "node:fs";
 import { collectStation, fmt, parseHash, playbackSource, reorderQueue, runtime, safeEmbed, safeHttps, sharedTrackIndex } from "./house-logic.mjs";
 
@@ -119,4 +120,103 @@ test("all existing Suno catalog tracks resolve to a single official embed", () =
   const tracks = data.albums.flatMap((a) => a.tracks);
   assert.ok(tracks.length >= 344);
   assert.ok(tracks.every((t) => playbackSource(t).kind === "embed"));
+});
+
+const syntheticId=n=>"11111111-2222-4333-8444-"+String(n).padStart(12,"0");
+function example(n,change={}){
+  const id=syntheticId(n);
+  return {id,title:"Fixture "+n,artist:"Test artist",durationSeconds:80,visibility:"public",sourceUrl:"https://suno.com/song/"+id,
+    albumIds:["reviewed-album","internal-album"],playlistIds:["reviewed-list","internal-list"],...change};
+}
+function page(sync,run,items,opts={}){
+  return sync.page({run,cursor:null,nextCursor:null,items,now:1000,...opts});
+}
+test("read-only catalog normalizes documented clip fields without accepting media or a playback claim",()=>{
+  const item=example(1);
+  const result=normalizeSunoClip({id:item.id,status:"complete",title:"Fixture",handle:"Test",
+    song_url:item.sourceUrl,cover_image_url:"https://cdn1.suno.ai/image_"+item.id+".jpeg",visibility:"public",
+    metadata:{duration:12.5,model:"fixture",genres:["downtempo","ambient","ambient"],lyrics:"DON'T COPY"},
+    playbackEligibility:"approved",audio:"https://opaque.example/music.mp3?sig=secret"});
+  assert.equal(result.sourceUrl,item.sourceUrl);
+  assert.equal(result.durationSeconds,12.5);
+  assert.equal(result.model,"fixture");
+  assert.deepEqual(result.genres,["ambient","downtempo"]);
+  assert.equal(result.playbackEligibility,"unqualified");
+  assert.equal(Object.keys(result).includes("audio"),false);
+  assert.doesNotMatch(JSON.stringify(result),/DON'T COPY|sig=|opaque.example/);
+  assert.throws(()=>normalizeSunoClip({status:"streaming"}),/completed/);
+});
+test("unknown visibility, private tracks, unreviewed songs and unapproved memberships never project",()=>{
+  const sync=createCatalogSync("suno"),{run}=sync.begin();
+  assert.throws(()=>sync.publicPreview(),/Finish/);
+  page(sync,run,[example(1),example(2,{visibility:"private",title:"Private label"}),example(3,{visibility:"unlisted"}),
+    example(4,{visibility:undefined}),example(5),example(6,{sourceUrl:example(6).sourceUrl+"?token=never"})]);
+  assert.equal(sync.internalRecords().length,6);
+  assert.deepEqual(sync.publicPreview(),[]);
+  const selected={trackKeys:[1,2,3,4,6].map(n=>"suno:"+syntheticId(n)),albumIds:["reviewed-album"],playlistIds:["reviewed-list"]};
+  const rows=sync.publicPreview(selected);
+  assert.deepEqual(rows.map(r=>r.id),[syntheticId(1)]);
+  assert.deepEqual(rows[0].albumIds,["reviewed-album"]);
+  assert.deepEqual(rows[0].playlistIds,["reviewed-list"]);
+  assert.doesNotMatch(JSON.stringify(rows),/Private label|internal-list|internal-album|token/);
+  rows[0].title="mutation";
+  assert.equal(sync.publicPreview(selected)[0].title,"Fixture 1");
+});
+test("cursor pages deduplicate, reject stale or conflicting data atomically, and sync changes",()=>{
+  const s=createCatalogSync("suno"),{run}=s.begin();
+  assert.deepEqual(page(s,run,[example(1)],{nextCursor:"page-2"}),{state:"more",cursor:"page-2"});
+  assert.throws(()=>page(s,run,[example(2)]),/Stale/);
+  assert.throws(()=>page(s,run,[],{cursor:"page-2",nextCursor:"page-2"}),/looping/);
+  assert.throws(()=>page(s,run,[example(2),example(1,{title:"conflict"})],{cursor:"page-2"}),/duplicate/);
+  assert.deepEqual(s.internalRecords(),[]);
+  assert.deepEqual(page(s,run,[example(1),example(3)],{cursor:"page-2"}),
+    {state:"complete",inserted:2,updated:0,unchanged:0,removed:0});
+  const n=s.begin().run;
+  assert.throws(()=>page(s,run,[example(9)]),/Stale/);
+  const choices={trackKeys:[1,3].map(n=>"suno:"+syntheticId(n))};
+  assert.throws(()=>s.publicPreview(choices),/Finish/);
+  assert.deepEqual(page(s,n,[example(1,{visibility:"private"}),example(2)]),
+    {state:"complete",inserted:1,updated:1,unchanged:0,removed:1});
+  assert.deepEqual(s.publicPreview(choices),[]);
+  const another=s.begin().run;
+  s.abort(another);
+  assert.throws(()=>s.publicPreview(choices),/Finish/);
+  assert.throws(()=>page(s,another,[example(9)]),/Stale/);
+  const retry=s.begin().run;
+  assert.equal(page(s,retry,[example(2),example(1,{visibility:"private"})]).unchanged,2);
+});
+test("rate limit keeps the same cursor and requires a later explicit retry",()=>{
+  const s=createCatalogSync("suno"),{run}=s.begin();
+  page(s,run,[example(1)],{nextCursor:"page-2"});
+  const call={run,cursor:"page-2",now:1000};
+  assert.deepEqual(s.limit({...call,retryAfter:"5"}),{state:"rate-limited",retryAt:6000});
+  assert.throws(()=>page(s,run,[example(2)],{cursor:call.cursor,now:5999}),/not due/);
+  assert.throws(()=>s.limit({...call,cursor:null}),/Stale/);
+  assert.deepEqual(page(s,run,[example(2)],{cursor:call.cursor,now:6000}),
+    {state:"complete",inserted:2,updated:0,unchanged:0,removed:0});
+  const next=s.begin().run;
+  assert.equal(s.limit({run:next,cursor:null,now:0,retryAfter:"Thu, 01 Jan 1970 00:00:15 GMT"}).retryAt,15000);
+  assert.equal(s.limit({run:next,cursor:null,now:0,retryAfter:"bad"}).retryAt,60000);
+});
+test("provider-specific locators do not become playable media",()=>{
+  const sound={id:"42",title:"Test",visibility:"public",sourceUrl:"https://soundcloud.com/test-artist/test-track"};
+  assert.equal(normalizeTrack("soundcloud",sound).key,"soundcloud:42");
+  assert.equal(normalizeTrack("soundcloud",sound).sourceUrl,sound.sourceUrl);
+  assert.equal(normalizeTrack("soundcloud",{...sound,sourceUrl:"https://cdn.example/track.mp3"}).sourceUrl,null);
+  assert.equal(normalizeTrack("suno",example(1,{sourceUrl:example(2).sourceUrl})).sourceUrl,null);
+  assert.throws(()=>normalizeTrack("unknown",sound),/Invalid/);
+  assert.throws(()=>normalizeTrack("suno",example(1,{albumIds:[{}]})),/collection/);
+});
+
+test("incremental delta updates can downgrade visibility or remove an item without replacing untouched rows",()=>{
+  const s=createCatalogSync("suno");
+  assert.throws(()=>s.begin({mode:"delta"}),/baseline/);
+  const first=s.begin().run;
+  page(s,first,[example(1),example(2),example(3)]);
+  const run=s.begin({mode:"delta"}).run;
+  assert.throws(()=>page(s,run,[example(2)],{removedIds:[syntheticId(2)]}),/duplicate/);
+  assert.deepEqual(page(s,run,[example(1,{visibility:"private"}),example(4)],{removedIds:[syntheticId(2)]}),
+    {state:"complete",inserted:1,updated:1,unchanged:1,removed:1});
+  const trackKeys=[1,2,3,4].map(n=>"suno:"+syntheticId(n));
+  assert.deepEqual(s.publicPreview({trackKeys}).map(r=>r.id),[syntheticId(3),syntheticId(4)]);
 });
