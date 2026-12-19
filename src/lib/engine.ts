@@ -25,6 +25,8 @@ export type Album = {
 
 export type QueueItem = { albumId: string; index: number };
 
+type SavedQueue = QueueItem & { position?: number; queue?: QueueItem[]; cursor?: number };
+
 type Status = "idle" | "loading" | "playing" | "paused" | "embedded" | "error";
 
 type EngineState = {
@@ -49,13 +51,14 @@ type EngineState = {
   favorites: { albums: string[]; tracks: string[] };
   history: QueueItem[];
   playlists: { id: string; name: string; items: QueueItem[] }[];
-  resume: (QueueItem & { position?: number }) | null;
+  resume: SavedQueue | null;
   loadCatalog: () => Promise<void>;
   go: (room: string, albumId?: string) => void;
   suspendForExternal: () => void;
   playAlbum: (albumId: string, start?: number, shuffled?: boolean) => void;
   playStation: (items: QueueItem[]) => void;
   playQueue: (items: QueueItem[]) => void;
+  queueTrack: (item: QueueItem, playNext?: boolean) => void;
   queueAlbum: (albumId: string) => void;
   toggle: () => void;
   next: () => void;
@@ -80,6 +83,29 @@ const KEY = "mbl-personal-v1";
 const seeded = ((catalogFile as { albums?: Album[] }).albums || []) as Album[];
 const audio = typeof Audio !== "undefined" ? new Audio() : (null as unknown as HTMLAudioElement);
 let playRequest = 0;
+type NativeOwner = { request: number; url: string; started: boolean; finished: boolean; savedAt: number; position?: number; analysis: boolean };
+let nativeOwner: NativeOwner | null = null;
+
+function ownsNative(owner: NativeOwner | null, requireCurrent = true): owner is NativeOwner {
+  return !!owner && nativeOwner === owner && owner.request === playRequest &&
+    audio.getAttribute("src") === owner.url && (!requireCurrent || audio.currentSrc === owner.url);
+}
+
+function savePosition(state: EngineState) {
+  const item = state.queue[state.cursor];
+  if (!item || !Number.isFinite(audio.currentTime)) return;
+  const queue = state.queue.length <= 2000 ? state.queue : undefined;
+  const resume = { ...item, position: audio.currentTime, queue, cursor: queue ? state.cursor : undefined };
+  writePersonal({ resume, volume: state.volume });
+}
+
+function validQueue(items: unknown, albums: Album[]): QueueItem[] {
+  if (!Array.isArray(items) || items.length > 2000) return [];
+  return items.filter((item): item is QueueItem => !!item && typeof item.albumId === "string" &&
+    Number.isInteger(item.index) && item.index >= 0 &&
+    albums.some((album) => album.id === item.albumId && item.index < album.tracks.length));
+}
+
 
 function readPersonal() {
   try {
@@ -91,7 +117,7 @@ function readPersonal() {
       volume: typeof raw.volume === "number" ? raw.volume : 0.9,
       vizMode: raw.vizMode || "signature",
       rate: raw.rate || 1,
-      resume: raw.resume || null,
+      resume: (raw.resume || null) as SavedQueue | null,
     };
   } catch {
     return {
@@ -107,8 +133,11 @@ function readPersonal() {
 }
 
 function writePersonal(partial: Record<string, unknown>) {
-  const prev = readPersonal();
-  localStorage.setItem(KEY, JSON.stringify({ ...prev, ...partial }));
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ ...readPersonal(), ...partial }));
+  } catch {
+    // Playback remains usable when browser storage is disabled or full.
+  }
 }
 
 export function getAudio() {
@@ -117,6 +146,7 @@ export function getAudio() {
 
 /** When the official iframe owns playback, clear native audio and OS controls. */
 function stopNativeForEmbed() {
+  nativeOwner = null;
   if (audio) {
     audio.pause();
     audio.removeAttribute("src");
@@ -138,52 +168,47 @@ export const useHouse = create<EngineState>((set, get) => {
   if (audio) {
     audio.preload = "auto";
     audio.crossOrigin = "anonymous";
-    audio.addEventListener("waiting", () => {
-      if (!get().embed) set({ status: "loading" });
+    audio.addEventListener("waiting", (event) => {
+      if (event.isTrusted && ownsNative(nativeOwner) && !audio.paused) set({ status: "loading", message: "Buffering…" });
     });
-    audio.addEventListener("playing", () => {
-      if (!get().embed) set({ status: "playing", message: "" });
+    audio.addEventListener("playing", (event) => {
+      if (!event.isTrusted || !ownsNative(nativeOwner) || audio.paused || nativeOwner.finished) return;
+      confirmStart(nativeOwner, get, set);
+      set({ status: "playing", message: "" });
     });
-    audio.addEventListener("pause", () => {
-      if (!get().embed && get().status !== "error") set({ status: "paused" });
+    audio.addEventListener("pause", (event) => {
+      if (!event.isTrusted || !ownsNative(nativeOwner) || !nativeOwner.started || !audio.paused || audio.ended) return;
+      savePosition(get());
+      if (get().status !== "error") set({ status: "paused" });
     });
-    audio.addEventListener("ended", () => {
-      if (!get().embed) get().next();
-    });
-    audio.addEventListener("error", () => {
-      if (get().embed) return;
-      const item = get().queue[get().cursor];
-      const album = get().albums.find((a) => a.id === item?.albumId);
-      const track = album?.tracks[item?.index ?? -1];
-      const embed = sunoEmbedSource(track?.sunoId).url;
-      if (embed) {
-        set({
-          status: "embedded",
-          embed,
-          message: "Use the Play and seek controls inside the official Suno player.",
-          analyzed: false,
-          sleepAt: 0,
-        });
-        stopNativeForEmbed();
-        return;
+    audio.addEventListener("ended", (event) => {
+      const owner = nativeOwner;
+      if (!event.isTrusted || !ownsNative(owner) || !owner.started || owner.finished || !audio.ended) return;
+      owner.finished = true; // A confirmed completion may advance only once.
+      const { queue, cursor, repeat } = get();
+      if (repeat === "one") {
+        void startCurrent(get, set);
+      } else if (cursor + 1 < queue.length || repeat === "all") {
+        set({ cursor: (cursor + 1) % queue.length });
+        void startCurrent(get, set);
+      } else {
+        writePersonal({ resume: null });
+        set({ status: "paused", resume: null, message: "Queue finished." });
       }
-      set({ status: "error", message: "This track has no playable source.", embed: "", analyzed: false });
     });
-    audio.addEventListener("timeupdate", () => {
-      const item = get().queue[get().cursor];
-      if (!item || !audio.currentTime) return;
-      if (Math.floor(audio.currentTime) % 5 === 0) {
-        writePersonal({
-          resume: { ...item, position: audio.currentTime },
-          volume: get().volume,
-          vizMode: get().vizMode,
-          rate: get().rate,
-          favorites: get().favorites,
-          history: get().history,
-          playlists: get().playlists,
-        });
+    audio.addEventListener("error", (event) => {
+      if (!event.isTrusted || !ownsNative(nativeOwner, false) || !audio.error) return;
+      playbackUnavailable(get, set);
+    });
+    audio.addEventListener("timeupdate", (event) => {
+      const owner = nativeOwner;
+      if (!event.isTrusted || !ownsNative(owner) || !owner.started || owner.finished || audio.ended) return;
+      const now = Date.now();
+      if (now - owner.savedAt >= 5000) {
+        owner.savedAt = now;
+        savePosition(get());
       }
-      if (get().sleepAt && Date.now() > get().sleepAt) {
+      if (get().sleepAt && now > get().sleepAt) {
         audio.pause();
         set({ sleepAt: 0, status: "paused", message: "Sleep timer stopped playback." });
       }
@@ -269,7 +294,7 @@ export const useHouse = create<EngineState>((set, get) => {
 
     playAlbum: (albumId, start = 0, shuffled = false) => {
       const album = get().albums.find((a) => a.id === albumId);
-      if (!album) return;
+      if (!album?.tracks.length) return;
       let items = album.tracks.map((_, index) => ({ albumId, index }));
       if (shuffled) items = shuffleIds(items);
       const cursor = shuffled ? 0 : Math.min(start, items.length - 1);
@@ -284,18 +309,26 @@ export const useHouse = create<EngineState>((set, get) => {
     },
 
     playQueue: (items) => {
-      if (!items.length) return;
-      set({ queue: items, cursor: 0, embed: "" });
+      const queue = validQueue(items, get().albums);
+      if (!queue.length) return;
+      set({ queue: get().shuffle ? shuffleIds(queue) : queue, cursor: 0, embed: "" });
       void startCurrent(get, set);
+    },
+
+    queueTrack: (item, playNext = false) => {
+      if (!validQueue([item], get().albums).length) return;
+      const { queue, cursor } = get();
+      const at = playNext && queue.length ? cursor + 1 : queue.length;
+      set({ queue: [...queue.slice(0, at), item, ...queue.slice(at)], message: playNext ? "Queued to play next." : "Track added to queue." });
+      if (ownsNative(nativeOwner) && nativeOwner.started && !nativeOwner.finished) savePosition(get());
     },
 
     queueAlbum: (albumId) => {
       const album = get().albums.find((a) => a.id === albumId);
-      if (!album) return;
+      if (!album?.tracks.length) return;
       const items = album.tracks.map((_, index) => ({ albumId, index }));
-      const empty = get().queue.length === 0;
-      set({ queue: [...get().queue, ...items], cursor: empty ? 0 : get().cursor, embed: empty ? "" : get().embed });
-      if (empty) void startCurrent(get, set);
+      set({ queue: [...get().queue, ...items], message: "Album added to queue." });
+      if (ownsNative(nativeOwner) && nativeOwner.started && !nativeOwner.finished) savePosition(get());
     },
 
     toggle: () => {
@@ -305,39 +338,24 @@ export const useHouse = create<EngineState>((set, get) => {
         if (first) get().playAlbum(first.id, 0);
         return;
       }
-      if (audio.paused) void audio.play().catch(() => set({ message: "Press play again. The browser blocked autoplay." }));
-      else audio.pause();
+      const owner = nativeOwner;
+      if (!ownsNative(owner, false) || owner.finished) {
+        void startCurrent(get, set);
+      } else if (audio.paused) {
+        void audio.play().catch((error: unknown) => {
+          if (ownsNative(owner, false)) playbackUnavailable(get, set, error);
+        });
+      } else if (get().status === "loading" && !owner.started) {
+        playRequest += 1;
+        stopNativeForEmbed();
+        set({ status: "paused", message: "Playback stopped. Press Play to try again." });
+      } else audio.pause();
     },
 
     next: () => {
-      const { queue, cursor, repeat, shuffle } = get();
-      if (!queue.length) return;
-      if (repeat === "one" && !get().embed) {
-        if (audio) {
-          audio.currentTime = 0;
-          void audio.play();
-        }
-        return;
-      }
-      if (shuffle && queue.length > 1) {
-        let pick = cursor;
-        while (pick === cursor) pick = Math.floor(Math.random() * queue.length);
-        set({ cursor: pick, embed: "" });
-        void startCurrent(get, set);
-        return;
-      }
-      let next = cursor + 1;
-      if (next >= queue.length) {
-        if (repeat === "all") next = 0;
-        else {
-          if (!get().embed) {
-            audio?.pause();
-            set({ status: "paused" });
-          }
-          return;
-        }
-      }
-      set({ cursor: next, embed: "" });
+      const { queue, cursor, repeat } = get();
+      if (!queue.length || (cursor + 1 >= queue.length && repeat !== "all")) return;
+      set({ cursor: (cursor + 1) % queue.length, embed: "" });
       void startCurrent(get, set);
     },
 
@@ -378,7 +396,11 @@ export const useHouse = create<EngineState>((set, get) => {
       const repeat = order[(order.indexOf(get().repeat) + 1) % order.length];
       set({ repeat });
     },
-    setShuffle: () => set({ shuffle: !get().shuffle }),
+    setShuffle: () => {
+      const { queue, cursor, shuffle } = get();
+      set({ shuffle: !shuffle, queue: shuffle ? queue : [...queue.slice(0, cursor + 1), ...shuffleIds(queue.slice(cursor + 1))] });
+      if (ownsNative(nativeOwner) && nativeOwner.started && !nativeOwner.finished) savePosition(get());
+    },
     setViz: (vizMode) => {
       set({ vizMode });
       writePersonal({ vizMode });
@@ -386,7 +408,10 @@ export const useHouse = create<EngineState>((set, get) => {
     moveQueue: (from, dir) => {
       const { queue, cursor } = get();
       const result = reorderQueue(queue, cursor, from, dir);
-      if (result.queue !== queue) set(result);
+      if (result.queue !== queue) {
+        set(result);
+        if (ownsNative(nativeOwner) && nativeOwner.started && !nativeOwner.finished) savePosition(get());
+      }
     },
     toggleFavAlbum: (id) => {
       const albums = new Set(get().favorites.albums);
@@ -418,22 +443,74 @@ export const useHouse = create<EngineState>((set, get) => {
       set({ sleepAt: minutes ? Date.now() + minutes * 60000 : 0 });
     },
     resumeSaved: () => {
-      const savedNow = readPersonal();
-      if (!savedNow.resume) return;
-      set({
-        queue: [savedNow.resume],
-        cursor: 0,
-      });
-      void startCurrent(get, set).then(() => {
-        if (!get().embed && audio && savedNow.resume.position) audio.currentTime = savedNow.resume.position;
-      });
+      const saved = readPersonal().resume;
+      if (!saved || !validQueue([saved], get().albums).length) return;
+      const restored = validQueue(saved.queue, get().albums);
+      const cursor = Number.isInteger(saved.cursor) ? saved.cursor! : -1;
+      const pinned = restored[cursor];
+      const matches = Array.isArray(saved.queue) && restored.length === saved.queue.length &&
+        pinned?.albumId === saved.albumId && pinned.index === saved.index;
+      set({ queue: matches ? restored : [{ albumId: saved.albumId, index: saved.index }], cursor: matches ? cursor : 0 });
+      void startCurrent(get, set, saved.position);
     },
   };
 });
 
+function confirmStart(
+  owner: NativeOwner, get: () => EngineState, set: (partial: Partial<EngineState>) => void,
+) {
+  if (owner.started) return;
+  owner.started = true;
+  owner.savedAt = Date.now();
+  const { item, track, album } = currentTrack(get());
+  if (!item || !track) return;
+  const position = owner.position;
+  if (typeof position === "number" && Number.isFinite(position) && position > 0 && position < audio.duration) {
+    audio.currentTime = position;
+  }
+  const history = [item, ...get().history.filter((h) => !(h.albumId === item.albumId && h.index === item.index))].slice(0, 30);
+  set({ history, analyzed: owner.analysis });
+  writePersonal({ history });
+  savePosition(get());
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title,
+        artist: album?.artist || "Mikey More Bounce",
+        album: album?.title || "",
+        artwork: album?.cover ? [{ src: album.cover }] : [],
+      });
+      navigator.mediaSession.setActionHandler("play", () => { if (audio.paused) get().toggle(); });
+      navigator.mediaSession.setActionHandler("pause", () => audio.pause());
+      navigator.mediaSession.setActionHandler("nexttrack", () => get().next());
+      navigator.mediaSession.setActionHandler("previoustrack", () => get().prev());
+    } catch {
+      // Lock-screen controls are optional.
+    }
+  }
+}
+
+function playbackUnavailable(
+  get: () => EngineState,
+  set: (partial: Partial<EngineState>) => void,
+  error?: unknown,
+) {
+  if (error instanceof DOMException && error.name === "NotAllowedError") {
+    set({ status: "paused", message: "Browser blocked playback. Press Play to continue." });
+    return;
+  }
+  const { track } = currentTrack(get());
+  const fallback = sunoEmbedSource(track?.sunoId).url;
+  stopNativeForEmbed();
+  set(fallback
+    ? { status: "embedded", embed: fallback, message: "Native playback was unavailable. Press Play in Suno.", analyzed: false, sleepAt: 0 }
+    : { status: "error", embed: "", message: "This track could not load. Press Play to retry, or Next.", analyzed: false });
+}
+
 async function startCurrent(
   get: () => EngineState,
   set: (partial: Partial<EngineState>) => void,
+  position?: number,
 ) {
   const { queue, cursor, albums, volume, muted, rate } = get();
   const item = queue[cursor];
@@ -441,6 +518,7 @@ async function startCurrent(
   const track = album?.tracks[item?.index ?? -1];
   if (!track || !audio) return;
   const request = ++playRequest;
+  stopNativeForEmbed();
   const source = houseAudioSource(track);
   if (source.kind === "embed") {
     set({
@@ -450,60 +528,26 @@ async function startCurrent(
       analyzed: false,
       sleepAt: 0,
     });
-    stopNativeForEmbed();
     return;
   }
   if (source.kind === "none") {
     set({ status: "error", embed: "", message: "No supported playback source for this song.", analyzed: false });
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
     return;
   }
   set({ status: "loading", message: "", embed: "", analyzed: false });
   audio.volume = muted ? 0 : volume;
   audio.playbackRate = rate;
+  const owner: NativeOwner = { request, url: source.url, started: false, finished: false, savedAt: 0, position, analysis: source.capabilities.analysis === "browser-dependent" };
+  nativeOwner = owner;
   if (!attachNativeAudio(audio, source)) {
+    nativeOwner = null;
     set({ status: "error", message: "This source cannot use the native player." });
     return;
   }
   try {
     await audio.play();
-    if (request !== playRequest || get().embed) return;
-    const history = [item, ...get().history.filter((h) => !(h.albumId === item.albumId && h.index === item.index))].slice(0, 30);
-    set({ history, analyzed: source.capabilities.analysis === "browser-dependent" });
-    writePersonal({ history });
-    if ("mediaSession" in navigator) {
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: track.title,
-          artist: album?.artist || "Mikey More Bounce",
-          album: album?.title || "",
-          artwork: album?.cover ? [{ src: album.cover }] : [],
-        });
-        navigator.mediaSession.setActionHandler("play", () => void audio.play());
-        navigator.mediaSession.setActionHandler("pause", () => audio.pause());
-        navigator.mediaSession.setActionHandler("nexttrack", () => get().next());
-        navigator.mediaSession.setActionHandler("previoustrack", () => get().prev());
-      } catch {
-        /* lock-screen controls are optional */
-      }
-    }
-  } catch {
-    if (request !== playRequest || get().embed) return;
-    const fallback = sunoEmbedSource(track.sunoId).url;
-    if (fallback) {
-      set({
-        status: "embedded",
-        embed: fallback,
-        message: "Native playback was unavailable. Use the official Suno player below.",
-        analyzed: false,
-        sleepAt: 0,
-      });
-      stopNativeForEmbed();
-    } else {
-      set({ message: "This audio could not be played. Try another song.", status: "error", analyzed: false });
-    }
+  } catch (error) {
+    if (ownsNative(owner, false)) playbackUnavailable(get, set, error);
   }
 }
 
