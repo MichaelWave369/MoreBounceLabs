@@ -191,7 +191,7 @@ export function InfinityLensStage({ reduced }: { reduced: boolean }) {
       <p className="mt-3 text-xs text-mist">
         Bridge v1 changes visual scenes only. Suno playback runs in a separate iframe and cannot provide beat, bass,
         playback time or waveform data to this bridge. To get true audio reactivity, use authorized native music files
-        in a future opt-in audio integration.
+        in the separate Native audio scope below. The InfinityLens bridge remains visual-only.
       </p>
     </section>
   );

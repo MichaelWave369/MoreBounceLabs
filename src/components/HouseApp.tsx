@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Disc3,
   Heart,
@@ -16,6 +16,7 @@ import { fmt, parseHash, runtime, safeEmbed, sharedTrackIndex } from "../../scri
 import { currentTrack, getAudio, useHouse, type Album } from "@/lib/engine";
 import { FieldDesk } from "@/components/FieldDesk";
 import { WritersRoom } from "@/components/WritersRoom";
+import { NativeAudioScope } from "@/components/NativeAudioScope";
 import { InfinityLensStage } from "@/components/InfinityLensStage";
 import { BackspinDecks } from "@/components/BackspinDecks";
 import { SoundCloudShelf } from "@/components/SoundCloudShelf";
@@ -48,6 +49,9 @@ export function HouseApp() {
   const [egg, setEgg] = useState(0);
   const [sharedTrack, setSharedTrack] = useState("");
   const [selectedSoundCloud, setSelectedSoundCloud] = useState<string | null>(null);
+  const [scopeActive, setScopeActive] = useState(false);
+  const scopeActiveRef = useRef(false);
+  const onScopeActive = useCallback((active: boolean) => { scopeActiveRef.current = active; setScopeActive(active); }, []);
   const [localRadioActive, setLocalRadioActive] = useState(false);
   const localRadioActiveRef = useRef(false);
   const onLocalRadioState = (active: boolean) => { localRadioActiveRef.current = active; setLocalRadioActive(active); };
@@ -66,7 +70,8 @@ export function HouseApp() {
     onHash();
     const keys = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.matches("input, textarea, select")) return;
+      if (target.matches("input, textarea, select") || target.closest("[aria-label='Native audio scope']")) return;
+      if (useHouse.getState().room === "lab" && scopeActiveRef.current) return;
       if (useHouse.getState().room === "decks") return; // Backspin owns booth keyboard shortcuts and audio.
       if (useHouse.getState().room === "radio" && localRadioActiveRef.current) return; // Local radio owns playback.
       if (useHouse.getState().room === "writers") return; // Dojo controls its own practice audio; avoid accidental house playback.
@@ -270,7 +275,7 @@ export function HouseApp() {
             copied={copied}
           />
         )}
-        {house.room === "lab" && <InfinityLensStage reduced={reduced} />}
+        {house.room === "lab" && <><InfinityLensStage reduced={reduced} /><NativeAudioScope reduced={reduced} onActive={onScopeActive} /></>}
         {house.room === "radio" && <RadioConsole albums={albums} onPlay={house.playStation} reduced={reduced} onLocalActiveChange={onLocalRadioState} />}
         {house.room === "decks" && <BackspinDecks />}
         {house.room === "desk" && (
@@ -286,7 +291,7 @@ export function HouseApp() {
         {house.ready && house.room === "album" && !openAlbum && <p>That album is not in the catalog.</p>}
       </main>
 
-      {house.room !== "decks" && !(house.room === "vault" && selectedSoundCloud) && !(house.room === "radio" && localRadioActive) && <Player onQueue={() => navigateRoom("desk")} inLab={house.room === "lab" || house.room === "desk" || house.room === "writers"} />}
+      {house.room !== "decks" && !(house.room === "vault" && selectedSoundCloud) && !(house.room === "radio" && localRadioActive) && !(house.room === "lab" && scopeActive) && <Player onQueue={() => navigateRoom("desk")} inLab={house.room === "lab" || house.room === "desk" || house.room === "writers"} />}
     </div>
   );
 }
