@@ -69,9 +69,11 @@ export function LocalContinuousRadio({
 
   useEffect(() => {
     mountedRef.current = true;
+    // React can clear the live ref before passive cleanup. Keep the element
+    // this mount owns so a detached player is still stopped and unloaded.
+    const audio = audioRef.current;
     return () => {
       mountedRef.current = false;
-      const audio = audioRef.current;
       if (audio) {
         audio.pause();
         audio.removeAttribute("src");
