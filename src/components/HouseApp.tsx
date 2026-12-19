@@ -266,6 +266,7 @@ export function HouseApp() {
             onFavTrack={(i) => house.toggleFavTrack(openAlbum.id, i)}
             onShare={(i) => share(openAlbum, i)}
             onQueue={() => house.queueAlbum(openAlbum.id)}
+            onQueueTrack={(index, next) => house.queueTrack({ albumId: openAlbum.id, index }, next)}
             copied={copied}
           />
         )}
@@ -460,6 +461,7 @@ function AlbumView({
   onFavTrack,
   onShare,
   onQueue,
+  onQueueTrack,
   copied,
 }: {
   album: Album;
@@ -473,6 +475,7 @@ function AlbumView({
   onFavTrack: (i: number) => void;
   onShare: (i?: number) => void;
   onQueue: () => void;
+  onQueueTrack: (index: number, next: boolean) => void;
   copied: string;
 }) {
   const seconds = runtime(album.tracks);
@@ -534,12 +537,18 @@ function AlbumView({
             <li
               key={`${track.sunoId}-${i}`}
               aria-current={selectedTrackIndex === i ? "location" : undefined}
-              className={`flex items-center gap-2 py-1 ${selectedTrackIndex === i ? "rounded-xl border border-amber/60 bg-raised px-2" : ""}`}
+              className={`flex flex-wrap items-center gap-2 py-1 ${selectedTrackIndex === i ? "rounded-xl border border-amber/60 bg-raised px-2" : ""}`}
             >
               <button className="min-h-11 flex-1 text-left" onClick={() => onPlay(i)}>
                 <span className="mr-3 text-mist">{String(i + 1).padStart(2, "0")}</span>
                 {track.title}
                 <span className="ml-2 text-sm text-mist">{track.duration ? fmt(track.duration) : ""}</span>
+              </button>
+              <button className="min-h-11 px-1 text-sm text-mist" aria-label={`Play next: ${track.title}`} onClick={() => onQueueTrack(i, true)}>
+                Play next
+              </button>
+              <button className="min-h-11 px-1 text-sm text-mist" aria-label={`Add to queue: ${track.title}`} onClick={() => onQueueTrack(i, false)}>
+                Add
               </button>
               <button className="min-h-11 min-w-11" aria-label="Favorite track" onClick={() => onFavTrack(i)}>
                 <Heart className={favTracks.includes(`${album.id}:${i}`) ? "fill-heat text-heat" : ""} />

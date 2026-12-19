@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { chromium } from "playwright";
+import { qualifyContinuousPlayback } from "./continuous-playback.browser.mjs";
 
 const root = resolve("dist-pages");
 const contentTypes = {
@@ -65,6 +66,7 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.MBL_CHROMIUM_PATH || undefined });
+    await qualifyContinuousPlayback(browser, base);
     const page = await browser.newPage();
     page.on("pageerror", (err) => errors.push(err.message));
 
