@@ -73,6 +73,11 @@ async function main() {
     if (profile && !devices[profile]) throw new Error("Unknown MBL_PROFILE");
     browser = await engine.launch({ headless: true,
       executablePath: process.env.MBL_BROWSER_PATH || process.env.MBL_CHROMIUM_PATH || undefined });
+    if (process.env.MBL_PHICHORD_DIST) {
+      const { qualifyPhiChordHandoff } = await import("./phichord-local-handoff.browser.mjs");
+      await qualifyPhiChordHandoff(browser, base, process.env.MBL_PHICHORD_DIST);
+      return;
+    }
     if (process.env.MBL_LOCAL_ONLY === "1") {
       await qualifyLocalRadio(browser, base, { profile, device: devices[profile], long: process.env.MBL_LONG === "1" });
       return;
