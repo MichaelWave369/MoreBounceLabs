@@ -64,7 +64,7 @@ async function main() {
   let browser;
   const errors = [];
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, executablePath: process.env.MBL_CHROMIUM_PATH || undefined });
     const page = await browser.newPage();
     page.on("pageerror", (err) => errors.push(err.message));
 
@@ -170,6 +170,35 @@ async function main() {
     await page.getByRole("button", { name: "AM band", exact: true }).click();
     await page.getByRole("heading", { name: "Deep Desert AM", exact: true }).waitFor({ state: "visible" });
     await page.getByText("On this frequency", { exact: false }).waitFor({ state: "visible" });
+
+    // Actual native playback, using generated silence only (no media service).
+    const samples = 8_000 * 5;
+    const wav = Buffer.alloc(44 + samples * 2);
+    wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8_000, 24); wav.writeUInt32LE(16_000, 28);
+    wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write("data", 36); wav.writeUInt32LE(samples * 2, 40);
+    const local = page.getByRole("region", { name: "Continuous local radio" });
+    await local.locator("#radio-local-files").setInputFiles({
+      name: "synthetic-r03.wav", mimeType: "audio/wav", buffer: wav,
+    });
+    await local.getByRole("button", { name: "Play continuous radio" }).click();
+    const localAudio = local.locator("audio");
+    await page.waitForFunction(() => {
+      const audio = document.querySelector('audio[aria-label="Continuous local radio audio player"]');
+      return audio && !audio.paused && audio.currentTime > 0 && audio.duration === 5;
+    });
+    const localUrl = await localAudio.evaluate((audio) => audio.currentSrc);
+    assert.match(localUrl, /^blob:/);
+    await local.getByRole("button", { name: "Stop", exact: true }).click();
+    assert.equal(await localAudio.getAttribute("src"), null);
+    assert.equal(await page.evaluate(async (url) => {
+      try { await fetch(url); return false; } catch { return true; }
+    }, localUrl), true, "Stop must revoke the old object URL");
+    console.log("PASS R03: user-selected synthetic WAV played natively, then stopped and released.");
+
     await checkPage(page);
 
     await nav.getByRole("button", { name: "Vault" }).click();

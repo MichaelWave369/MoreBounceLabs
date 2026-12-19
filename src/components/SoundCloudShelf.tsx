@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { filteredSoundCloudAlbums, SOUNDCLOUD_ALBUMS, SOUNDCLOUD_PROFILE, soundCloudWidgetSrc } from "@/lib/soundcloud";
 
+import { soundCloudAudioSource } from "@/lib/audio-source.mjs";
+
 type Widget = {
   bind: (event: string, handler: () => void) => void;
   unbind: (event: string) => void;
@@ -76,7 +78,11 @@ export function SoundCloudShelf({
       const bind = (name: string | undefined, handler: () => void) => {
         if (name && widget) { widget.bind(name, handler); events.push(name); }
       };
-      bind(e.READY, () => setWidgetStatus("Ready. Press Play once inside SoundCloud's official player."));
+      let completionSupported = false;
+      bind(e.READY, () => {
+        completionSupported = soundCloudAudioSource(soundCloudWidgetSrc(selected.url), true).capabilities.completion === "widget-ready";
+        setWidgetStatus("Ready. Press Play once inside SoundCloud's official player.");
+      });
       bind(e.PLAY, () => {
         setWidgetStatus("SoundCloud is playing.");
         widget?.getCurrentSoundIndex((index) => { if (!disposed) lastPlayingIndex.current = index; });
@@ -84,6 +90,7 @@ export function SoundCloudShelf({
       bind(e.PAUSE, () => setWidgetStatus("Paused in SoundCloud."));
       bind(e.ERROR, () => setWidgetStatus("SoundCloud could not play this release. Open it on SoundCloud instead."));
       bind(e.FINISH, () => {
+        if (!completionSupported) return;
         if (!continueRef.current || disposed) return;
         const endedAt = lastPlayingIndex.current;
         // Many SoundCloud playlist embeds already advance themselves.
@@ -188,7 +195,7 @@ export function SoundCloudShelf({
             </div>
           </div>
           <iframe key={selected.id} ref={iframe} title={`SoundCloud playlist: ${selected.title}`}
-            src={soundCloudWidgetSrc(selected.url)} allow="autoplay; encrypted-media"
+            src={soundCloudAudioSource(soundCloudWidgetSrc(selected.url)).url} allow="autoplay; encrypted-media"
             loading="eager" referrerPolicy="strict-origin-when-cross-origin"
             className="mt-4 h-[400px] w-full rounded-xl border border-line bg-bg sm:h-[450px]" />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-mist">

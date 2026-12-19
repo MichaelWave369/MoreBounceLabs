@@ -220,3 +220,78 @@ test("incremental delta updates can downgrade visibility or remove an item witho
   const trackKeys=[1,2,3,4].map(n=>"suno:"+syntheticId(n));
   assert.deepEqual(s.publicPreview({trackKeys}).map(r=>r.id),[syntheticId(3),syntheticId(4)]);
 });
+
+const {
+  attachNativeAudio, createHouseAudioAdapter, createLocalAudioSource, houseAudioSource,
+  soundCloudAudioSource, sunoStreamSource,
+} = await import("../src/lib/audio-source.mjs");
+
+test("Suno keeps provider controls, with no external completion, analysis or advancement", () => {
+  const sunoId = "70b6416e-e785-406c-89aa-bbf64aaaabc2";
+  const track = houseAudioSource({ sunoId, src: "https://cdn1.suno.ai/clip.mp3" });
+  assert.equal(track.provider, "suno-embed");
+  assert.equal(track.capabilities.playPause, "provider");
+  assert.equal(track.capabilities.completion, "unavailable");
+  assert.equal(track.capabilities.autoAdvance, "unavailable");
+  assert.equal(track.capabilities.analysis, "unavailable");
+  assert.equal(attachNativeAudio({ src: "" }, track), false);
+  const stream = sunoStreamSource();
+  assert.equal(stream.url, "");
+  assert.ok(Object.values(stream.capabilities).every((capability) => capability === "unavailable"));
+});
+
+test("reviewed artist locator is distinct from legacy catalog URLs and uses native transport", () => {
+  const src = "https://media.example.org/fixtures/track.wav";
+  const allowlist = [src];
+  const select = createHouseAudioAdapter(allowlist);
+  assert.equal(houseAudioSource({ src }).provider, "legacy-native");
+  const reviewed = select({ src });
+  assert.equal(reviewed.provider, "artist-hosted");
+  assert.equal(reviewed.capabilities.completion, "transport");
+  assert.equal(reviewed.capabilities.background, "browser-dependent");
+  const audio = { src: "" };
+  assert.equal(attachNativeAudio(audio, reviewed), true);
+  assert.equal(audio.src, src);
+  const other = "https://media.example.org/fixtures/other.wav";
+  allowlist.push(other);
+  assert.equal(select({src:other}).provider, "legacy-native");
+  assert.equal(select({src:src + "?token=fixture"}).provider, "legacy-native");
+  assert.equal(select({src:"https://username:password@media.example.org/fixtures/track.wav"}).kind, "none");
+  assert.equal(select({src:"blob:https://example.org/test"}).kind, "none");
+  assert.equal(createHouseAudioAdapter(["https://cdn2.suno.ai/a.mp3"])({src:"https://cdn2.suno.ai/a.mp3"}).kind, "none");
+});
+
+test("SoundCloud widget event capabilities are conditional and never native", () => {
+  const url = "https://w.soundcloud.com/player/?" + new URLSearchParams({
+    url: "https://soundcloud.com/microneesia/sets/synthetic-control",
+  });
+  assert.equal(soundCloudAudioSource(url).capabilities.completion, "unavailable");
+  const ready = soundCloudAudioSource(url, true);
+  assert.equal(ready.capabilities.completion, "widget-ready");
+  assert.equal(ready.capabilities.autoAdvance, "widget-ready");
+  assert.equal(ready.capabilities.seek, "provider");
+  assert.equal(ready.capabilities.analysis, "unavailable");
+  assert.equal(attachNativeAudio({ src: "" }, ready), false);
+  assert.equal(soundCloudAudioSource(url.replace("w.soundcloud.com","invalid.example"), true).kind, "none");
+  assert.equal(soundCloudAudioSource(url.replace("microneesia","different-profile"), true).kind, "none");
+});
+
+test("local adapter scopes object URL to a File and refuses use after one cleanup", () => {
+  const calls = [];
+  const urls = {
+    createObjectURL(file) { calls.push(file.name); return "blob:fixture"; },
+    revokeObjectURL(url) { calls.push(url); },
+  };
+  assert.equal(createLocalAudioSource(new File(["not audio"], "data.txt"), urls), null);
+  assert.equal(createLocalAudioSource(new File([], "empty.wav"), urls), null);
+  const source = createLocalAudioSource(new File(["test"], "track.wav", { type: "audio/wav" }), urls);
+  assert.equal(source.provider, "local-file");
+  assert.equal(source.capabilities.analysis, "unavailable");
+  const audio = { src: "" };
+  assert.equal(attachNativeAudio(audio, source), true);
+  assert.equal(audio.src, "blob:fixture");
+  source.dispose();
+  source.dispose();
+  assert.equal(attachNativeAudio({ src: "" }, source), false);
+  assert.deepEqual(calls, ["track.wav", "blob:fixture"]);
+});
