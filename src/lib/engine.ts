@@ -9,6 +9,8 @@ export type Track = {
   sunoId?: string;
   src?: string;
   duration?: number;
+  genre?: string;
+  addedAt?: string;
 };
 
 export type Album = {
@@ -18,6 +20,8 @@ export type Album = {
   type?: string;
   year?: string;
   description?: string;
+  genre?: string;
+  addedAt?: string;
   cover?: string;
   suno?: string;
   tracks: Track[];
@@ -25,7 +29,7 @@ export type Album = {
 
 export type QueueItem = { albumId: string; index: number };
 
-type SavedQueue = QueueItem & { position?: number; queue?: QueueItem[]; cursor?: number };
+type SavedQueue = QueueItem & { position?: number; nativeStation?: boolean; queue?: QueueItem[]; cursor?: number };
 
 type Status = "idle" | "loading" | "playing" | "paused" | "embedded" | "error";
 
@@ -56,6 +60,8 @@ type EngineState = {
   go: (room: string, albumId?: string) => void;
   suspendForExternal: () => void;
   playAlbum: (albumId: string, start?: number, shuffled?: boolean) => void;
+  nativeStation: boolean;
+  startNativeStation: (items: QueueItem[], loop: boolean) => boolean;
   playStation: (items: QueueItem[]) => void;
   playQueue: (items: QueueItem[]) => void;
   queueTrack: (item: QueueItem, playNext?: boolean) => void;
@@ -74,7 +80,7 @@ type EngineState = {
   moveQueue: (from: number, dir: number) => void;
   toggleFavAlbum: (id: string) => void;
   toggleFavTrack: (albumId: string, index: number) => void;
-  savePlaylist: (name: string) => void;
+  savePlaylist: (name: string, items?: QueueItem[]) => void;
   armSleep: (minutes: number) => void;
   resumeSaved: () => void;
 };
@@ -95,7 +101,7 @@ function savePosition(state: EngineState) {
   const item = state.queue[state.cursor];
   if (!item || !Number.isFinite(audio.currentTime)) return;
   const queue = state.queue.length <= 2000 ? state.queue : undefined;
-  const resume = { ...item, position: audio.currentTime, queue, cursor: queue ? state.cursor : undefined };
+  const resume = { ...item, position: audio.currentTime, queue, cursor: queue ? state.cursor : undefined, nativeStation: state.nativeStation };
   writePersonal({ resume, volume: state.volume });
 }
 
@@ -292,26 +298,38 @@ export const useHouse = create<EngineState>((set, get) => {
       document.title = room === "album" && album ? `${album.title} · MoreBounceLabs` : room === "lobby" ? "MoreBounceLabs" : `MoreBounceLabs · ${room}`;
     },
 
+    nativeStation: false,
+
+    startNativeStation: (items, loop) => {
+      const { albums } = get();
+      const queue = validQueue(items, albums);
+      if (!queue.length || queue.length !== items.length || queue.some((item) =>
+        houseAudioSource(albums.find((a) => a.id === item.albumId)?.tracks[item.index]).kind !== "native")) return false;
+      set({ queue, cursor: 0, embed: "", shuffle: false, repeat: loop ? "all" : "off", nativeStation: true });
+      void startCurrent(get, set);
+      return true;
+    },
+
     playAlbum: (albumId, start = 0, shuffled = false) => {
       const album = get().albums.find((a) => a.id === albumId);
       if (!album?.tracks.length) return;
       let items = album.tracks.map((_, index) => ({ albumId, index }));
       if (shuffled) items = shuffleIds(items);
       const cursor = shuffled ? 0 : Math.min(start, items.length - 1);
-      set({ queue: items, cursor, embed: "" });
+      set({ queue: items, cursor, embed: "", nativeStation: false });
       void startCurrent(get, set);
     },
 
     playStation: (items) => {
       if (!items.length) return;
-      set({ queue: shuffleIds(items), cursor: 0, embed: "" });
+      set({ queue: shuffleIds(items), cursor: 0, embed: "", nativeStation: false });
       void startCurrent(get, set);
     },
 
     playQueue: (items) => {
       const queue = validQueue(items, get().albums);
       if (!queue.length) return;
-      set({ queue: get().shuffle ? shuffleIds(queue) : queue, cursor: 0, embed: "" });
+      set({ queue: get().shuffle ? shuffleIds(queue) : queue, cursor: 0, embed: "", nativeStation: false });
       void startCurrent(get, set);
     },
 
@@ -430,9 +448,9 @@ export const useHouse = create<EngineState>((set, get) => {
       set({ favorites });
       writePersonal({ favorites });
     },
-    savePlaylist: (name) => {
+    savePlaylist: (name, items) => {
       const playlists = [
-        { id: `${Date.now()}`, name: name || "Untitled", items: get().queue.slice() },
+        { id: `${Date.now()}`, name: name || "Untitled", items: (items ?? get().queue).slice() },
         ...get().playlists,
       ].slice(0, 20);
       set({ playlists });
@@ -450,7 +468,7 @@ export const useHouse = create<EngineState>((set, get) => {
       const pinned = restored[cursor];
       const matches = Array.isArray(saved.queue) && restored.length === saved.queue.length &&
         pinned?.albumId === saved.albumId && pinned.index === saved.index;
-      set({ queue: matches ? restored : [{ albumId: saved.albumId, index: saved.index }], cursor: matches ? cursor : 0 });
+      set({ queue: matches ? restored : [{ albumId: saved.albumId, index: saved.index }], cursor: matches ? cursor : 0, nativeStation: saved.nativeStation === true });
       void startCurrent(get, set, saved.position);
     },
   };
@@ -500,7 +518,7 @@ function playbackUnavailable(
     return;
   }
   const { track } = currentTrack(get());
-  const fallback = sunoEmbedSource(track?.sunoId).url;
+  const fallback = get().nativeStation ? "" : sunoEmbedSource(track?.sunoId).url;
   stopNativeForEmbed();
   set(fallback
     ? { status: "embedded", embed: fallback, message: "Native playback was unavailable. Press Play in Suno.", analyzed: false, sleepAt: 0 }
@@ -520,6 +538,10 @@ async function startCurrent(
   const request = ++playRequest;
   stopNativeForEmbed();
   const source = houseAudioSource(track);
+  if (get().nativeStation && source.kind !== "native") {
+    set({ status: "error", embed: "", message: "This station requires native audio. Choose another track.", analyzed: false });
+    return;
+  }
   if (source.kind === "embed") {
     set({
       status: "embedded",
