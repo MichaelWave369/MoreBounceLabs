@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import catalogFile from "../../public/catalog/albums.json";
-import { parseHash, playbackSource, reorderQueue, safeEmbed, shuffleIds } from "../../scripts/house-logic.mjs";
+import { parseHash, reorderQueue, shuffleIds } from "../../scripts/house-logic.mjs";
+
+import { attachNativeAudio, houseAudioSource, sunoEmbedSource } from "./audio-source.mjs";
 
 export type Track = {
   title: string;
@@ -153,7 +155,7 @@ export const useHouse = create<EngineState>((set, get) => {
       const item = get().queue[get().cursor];
       const album = get().albums.find((a) => a.id === item?.albumId);
       const track = album?.tracks[item?.index ?? -1];
-      const embed = safeEmbed(track?.sunoId);
+      const embed = sunoEmbedSource(track?.sunoId).url;
       if (embed) {
         set({
           status: "embedded",
@@ -439,7 +441,7 @@ async function startCurrent(
   const track = album?.tracks[item?.index ?? -1];
   if (!track || !audio) return;
   const request = ++playRequest;
-  const source = playbackSource(track);
+  const source = houseAudioSource(track);
   if (source.kind === "embed") {
     set({
       status: "embedded",
@@ -461,12 +463,15 @@ async function startCurrent(
   set({ status: "loading", message: "", embed: "", analyzed: false });
   audio.volume = muted ? 0 : volume;
   audio.playbackRate = rate;
-  audio.src = source.url;
+  if (!attachNativeAudio(audio, source)) {
+    set({ status: "error", message: "This source cannot use the native player." });
+    return;
+  }
   try {
     await audio.play();
     if (request !== playRequest || get().embed) return;
     const history = [item, ...get().history.filter((h) => !(h.albumId === item.albumId && h.index === item.index))].slice(0, 30);
-    set({ history, analyzed: true });
+    set({ history, analyzed: source.capabilities.analysis === "browser-dependent" });
     writePersonal({ history });
     if ("mediaSession" in navigator) {
       try {
@@ -486,7 +491,7 @@ async function startCurrent(
     }
   } catch {
     if (request !== playRequest || get().embed) return;
-    const fallback = safeEmbed(track.sunoId);
+    const fallback = sunoEmbedSource(track.sunoId).url;
     if (fallback) {
       set({
         status: "embedded",

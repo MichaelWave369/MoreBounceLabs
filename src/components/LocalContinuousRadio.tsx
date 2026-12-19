@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MutableRef
 import { FolderOpen, Headphones, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward, Square, Upload } from "lucide-react";
 import { acceptableRadioFile, matchRadioFiles, MAX_RADIO_FILES, nextRadioIndex } from "../../scripts/radio-local.mjs";
 
+import { attachNativeAudio, createLocalAudioSource } from "@/lib/audio-source.mjs";
+
 type StationSong = { albumId: string; index: number; title: string; albumTitle: string };
 type LocalItem = { fileIndex: number; title: string; albumTitle: string };
 export type LocalRadioControls = {
@@ -33,7 +35,7 @@ export function LocalContinuousRadio({
   const [message, setMessage] = useState("Choose your own exported/authorized audio files to enable true continuous playback.");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const sourceRef = useRef("");
+  const sourceRef = useRef<ReturnType<typeof createLocalAudioSource>>(null);
   const stationRef = useRef(stationId);
   const mountedRef = useRef(true);
 
@@ -43,8 +45,8 @@ export function LocalContinuousRadio({
   })), [files, matched, mode]);
 
   function releaseUrl() {
-    if (sourceRef.current) URL.revokeObjectURL(sourceRef.current);
-    sourceRef.current = "";
+    sourceRef.current?.dispose();
+    sourceRef.current = null;
   }
 
   function stop() {
@@ -97,9 +99,14 @@ export function LocalContinuousRadio({
     audio.pause();
     audio.removeAttribute("src");
     releaseUrl();
-    const url = URL.createObjectURL(files[entry.fileIndex]);
-    sourceRef.current = url;
-    audio.src = url;
+    const selected = createLocalAudioSource(files[entry.fileIndex]);
+    if (!selected || !attachNativeAudio(audio, selected)) {
+      selected?.dispose();
+      stop();
+      setMessage("This file is not available to the local audio transport.");
+      return;
+    }
+    sourceRef.current = selected;
     audio.load();
     setIndex(next);
     setPlaying(false);
@@ -107,12 +114,12 @@ export function LocalContinuousRadio({
     setActive(true);
     onLocalActiveChange(true);
     void audio.play().then(() => {
-      if (mountedRef.current) {
+      if (mountedRef.current && sourceRef.current === selected) {
         setPlaying(true);
         setMessage("Playing a locally selected file. The next track loads automatically.");
       }
     }).catch(() => {
-      if (mountedRef.current) {
+      if (mountedRef.current && sourceRef.current === selected) {
         setPlaying(false);
         setMessage("Browser blocked playback or cannot decode this file. Press Play, or try MP3/WAV.");
       }

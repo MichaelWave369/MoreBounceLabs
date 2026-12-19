@@ -10,6 +10,7 @@ import { buildRadioProgram } from "./radio-programs.mjs";
 const catalog = JSON.parse(readFileSync("public/catalog/albums.json", "utf8"));
 const consoleUi = readFileSync("src/components/RadioConsole.tsx", "utf8");
 const playerUi = readFileSync("src/components/LocalContinuousRadio.tsx", "utf8");
+const sourceAdapters = readFileSync("src/lib/audio-source.mjs", "utf8");
 const house = readFileSync("src/components/HouseApp.tsx", "utf8");
 
 test("local radio accepts user-selected audio and rejects invalid or oversized inputs", () => {
@@ -59,8 +60,11 @@ test("continuous queue advances on media end and loops only when explicitly enab
 test("local radio does not fetch Suno files or fake provider autoplay", () => {
   assert.match(playerUi, /<audio ref=\{audioRef\} controls preload="metadata"/);
   assert.match(playerUi, /onEnded=\{next\}/);
-  assert.match(playerUi, /URL\.createObjectURL\(files\[entry\.fileIndex\]\)/);
-  assert.match(playerUi, /URL\.revokeObjectURL\(sourceRef\.current\)/);
+  assert.match(playerUi, /createLocalAudioSource\(files\[entry\.fileIndex\]\)/);
+  assert.match(playerUi, /sourceRef\.current\?\.dispose\(\)/);
+  assert.match(sourceAdapters, /urls\.createObjectURL\(file\)/);
+  assert.match(sourceAdapters, /urls\.revokeObjectURL\(url\)/);
+  assert.doesNotMatch(sourceAdapters, /fetch\(|XMLHttpRequest|sendBeacon|\/api\/song/);
   assert.match(playerUi, /onStart\(\)/);
   assert.match(playerUi, /onLocalActiveChange\(true\)/);
   assert.match(playerUi, /onLocalActiveChange\(false\)/);
