@@ -309,6 +309,38 @@ async function main() {
     await page.frameLocator('iframe[title="InfinityLens369 interactive fractal visualizer"]')
       .locator("#scene").getByText("MODE: mandelbrot", { exact: false }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: "Safe mode", exact: true }).click();
+    // Keep the iframe untouched. Observe a real Web Audio graph on a selected
+    // WAV, without requesting any provider media or mocking the analyser.
+    await page.evaluate(() => {
+      window.__scopeContexts = [];
+      window.AudioContext = new Proxy(window.AudioContext, {
+        construct(target, args) {
+          const context = Reflect.construct(target, args);
+          window.__scopeContexts.push(context);
+          return context;
+        },
+      });
+    });
+    const scoped = page.getByRole("region", { name: "Native audio scope", exact: true });
+    await page.getByText("Native audio scope", { exact: true }).click();
+    await scoped.getByText("Ambient visuals only. No audio signal.").waitFor();
+    const tone = Buffer.from(wav);
+    for (let i = 0; i < samples; i++) tone.writeInt16LE(Math.round(12000 * Math.sin(2 * Math.PI * 125 * i / 8000)), 44 + i * 2);
+    await scoped.getByLabel("Scope audio file").setInputFiles({ name: "r06-synthetic.wav", mimeType: "audio/wav", buffer: tone });
+    assert.equal(await page.evaluate(() => window.__scopeContexts.length), 0);
+    await scoped.getByRole("button", { name: "Play in scope" }).click();
+    await scoped.getByRole("img", { name: "Live audio waveform" }).waitFor();
+    await page.waitForFunction(() => {
+      const meters = document.querySelectorAll('[aria-label="Native audio scope"] meter');
+      return meters.length === 3 && meters[0].value > 0.05 && meters[0].value > meters[1].value * 4;
+    });
+    await scoped.getByRole("img", { name: "Live frequency spectrum" }).waitFor();
+    assert.equal(await lensIframe.count(), 1, "analysis does not replace or duplicate InfinityLens");
+    await scoped.getByRole("button", { name: "Stop scope" }).click();
+    await page.waitForFunction(() => window.__scopeContexts.length === 1 && window.__scopeContexts[0].state === "closed");
+    assert.equal(await scoped.getByRole("img", { name: "Live audio waveform" }).count(), 0);
+    console.log("PASS R06: native synthetic tone produced waveform, spectrum and bass response; Stop closed the real Web Audio context.");
+
     await nav.getByRole("button", { name: "Vault" }).click();
     assert.equal(await lensIframe.count(), 0, "Navigating away must unload the Lab WebGL iframe");
     await checkPage(page);

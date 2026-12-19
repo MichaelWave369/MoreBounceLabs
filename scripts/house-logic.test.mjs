@@ -324,3 +324,22 @@ test("saved and curated station queues keep order without duplicates or stale tr
   assert.deepEqual(stationIndices("curated", "", { curated: ids }), [3,0]);
   assert.deepEqual(stationIndices("saved", "", { saved: ids }), [3,0]);
 });
+
+const { bandEnergy, detectsPulse, rms } = await import("../src/lib/audio-analysis.mjs");
+test("Web Audio metrics separate low and high bins and preserve silence", () => {
+  const bins = new Float32Array(1024).fill(-Infinity);
+  assert.equal(bandEnergy(bins, 48000, 2048, 20, 250), 0);
+  bins[4] = -12;
+  assert.ok(bandEnergy(bins, 48000, 2048, 20, 250) > 0);
+  assert.equal(bandEnergy(bins, 48000, 2048, 250, 2500), 0);
+  assert.equal(bandEnergy(bins, 48000, 2048, 2500, 12000), 0);
+  assert.equal(rms(Float32Array.of(0.5, -0.5, 0.5, -0.5)), 0.5);
+  assert.equal(rms(new Float32Array(10)), 0);
+});
+test("pulse cue requires real energy, change and a refractory interval", () => {
+  assert.equal(detectsPulse(0, 0, 3, null), false);
+  assert.equal(detectsPulse(0.03, 0.03, 3, null), false);
+  assert.equal(detectsPulse(0.1, 0.01, 3, null), true);
+  assert.equal(detectsPulse(0.1, 0.01, 3.1, 3), false);
+  assert.equal(detectsPulse(0.1, 0.01, 3.3, 3), true);
+});
