@@ -295,3 +295,32 @@ test("local adapter scopes object URL to a File and refuses use after one cleanu
   assert.equal(attachNativeAudio({ src: "" }, source), false);
   assert.deepEqual(calls, ["track.wav", "blob:fixture"]);
 });
+
+const { buildNativeStation, radioGenres } = await import("../src/lib/radio-stations.mjs");
+const stationInput = [{
+  id: "fixture", title: "Fixture rap (title is not a tag)", year: "2026",
+  tracks: [
+    { title: "Native one", src: "https://media.example/one.wav", genre: "House", addedAt: "2026-12-01" },
+    { title: "Embed", sunoId: "70b6416e-e785-406c-89aa-bbf64aaaabc2", genre: "Jazz", addedAt: "2026-12-18" },
+    { title: "Native two", src: "https://media.example/two.wav", addedAt: "2026-12-17" },
+    { title: "Native three", src: "https://media.example/three.wav", addedAt: "2026-02-31" },
+    { title: "Prohibited CDN", src: "https://cdn1.suno.ai/a.mp3", genre: "Jazz" },
+  ],
+}];
+const stationIndices = (kind, value, options) =>
+  buildNativeStation(stationInput, { kind, value }, options).map(({index}) => index);
+
+test("native station eligibility excludes embeds and sources the house refuses", () => {
+  assert.deepEqual(stationIndices("album", "fixture"), [0,2,3]);
+  assert.deepEqual(stationIndices("shuffle"), [0,2,3]);
+  assert.deepEqual(stationIndices("genre", "House"), [0]);
+  assert.deepEqual(stationIndices("genre", "rap"), []);
+  assert.deepEqual(radioGenres(stationInput), ["House"]);
+  assert.deepEqual(stationIndices("recent"), [2,0], "invalid dates and release year are not additions");
+  assert.deepEqual(stationIndices("favorites", "", { favoriteTracks: ["fixture:1","fixture:2"] }), [2]);
+});
+test("saved and curated station queues keep order without duplicates or stale tracks", () => {
+  const ids = [3,1,0,3,9].map((index) => ({ albumId: "fixture", index }));
+  assert.deepEqual(stationIndices("curated", "", { curated: ids }), [3,0]);
+  assert.deepEqual(stationIndices("saved", "", { saved: ids }), [3,0]);
+});

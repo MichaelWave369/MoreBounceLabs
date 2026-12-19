@@ -4,6 +4,8 @@ import { buildRadioProgram, RADIO_PROGRAMS, stationBandIndices } from "../../scr
 import { currentTrack, useHouse, type Album, type QueueItem } from "@/lib/engine";
 import { LocalContinuousRadio, type LocalRadioControls } from "@/components/LocalContinuousRadio";
 
+import { NativeRadioStations } from "./NativeRadioStations";
+
 type Band = "AM" | "FM" | "SAT" | "ALL";
 type MotionKey = "ambient" | "pulse" | "sweep" | "trails" | "dust";
 const ART = import.meta.env.BASE_URL + "radio/mbl-radio-console.png";
@@ -281,6 +283,7 @@ export function RadioConsole({ albums, onPlay, reduced, onLocalActiveChange }: {
         <p className="mt-3 flex items-start gap-2 text-xs text-mist" role="status" aria-live="polite"><AlertCircle size={14} className="mt-0.5 shrink-0" /> {message || (reduced ? "Your reduced-motion setting is active." : "Click a station or a radio control. Each knob hotspot has a keyboard-accessible action.")}</p>
         <p className="mt-2 text-xs text-mist">Five programmed stations use real catalog song IDs. AM/FM/SAT are themes, not RF broadcasts. Suno needs its own iframe controls. For a hands-free continuous playlist, select your own local audio below.</p>
       </div>
+      <NativeRadioStations curated={selectedSongs} stopLocal={() => localController.current?.stop()} />
       <LocalContinuousRadio stationId={selected.id} stationTitle={selected.title}
         stationSongs={selectedSongs} controllerRef={localController}
         onLocalActiveChange={setLocalState} onStart={house.suspendForExternal} />

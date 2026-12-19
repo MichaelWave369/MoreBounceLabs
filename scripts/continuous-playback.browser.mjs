@@ -4,7 +4,7 @@ const origin = "https://r04-audio.invalid";
 const catalog = {
   albums: [{
     id: "r04-fixture", title: "R04 test album", artist: "Synthetic fixture",
-    tracks: Array.from({ length: 10 }, (_, i) => ({ title: `Fixture ${i + 1}`, src: `${origin}/${i + 1}.wav` })),
+    tracks: Array.from({ length: 10 }, (_, i) => ({ title: `Fixture ${i + 1}`, src: `${origin}/${i + 1}.wav`, genre: i < 2 ? "Fixture House" : undefined })),
   }],
 };
 
@@ -123,6 +123,25 @@ export async function qualifyContinuousPlayback(browser, base) {
     assert.equal(edited.queue.length, 12);
     assert.equal(edited.queue[edited.cursor + 1].index, 8);
     assert.equal(edited.queue.at(-1).index, 9);
+    length = 0.8;
+    await page.goto(base + "?fixture=radio#/radio");
+    const station = page.getByRole("region", { name: "Continuous native stations" });
+    await station.getByLabel("Station source").selectOption("genre");
+    await station.getByText("2 native candidates in this preview.", { exact: true }).waitFor();
+    await station.getByRole("button", { name: "Move station track 2 earlier" }).click();
+    await station.getByLabel("Station name").fill("R05 saved station");
+    await station.getByRole("button", { name: "Save station", exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__r04.events.length), 0, "editing and saving do not play audio");
+    await page.reload();
+    await station.getByLabel("Station source").selectOption("saved");
+    await station.getByLabel("Choose station").selectOption({ label: "R05 saved station" });
+    await station.getByRole("checkbox", { name: "Loop station" }).check();
+    await station.getByRole("button", { name: "Play continuous station" }).click();
+    await page.waitForFunction(() => window.__r04.events.filter((event) => event.type === "playing").length >= 3);
+    const starts = await page.evaluate(() => window.__r04.events.filter((event) => event.type === "playing").map((e) => e.path));
+    assert.deepEqual(starts.slice(0,3), ["/2.wav", "/1.wav", "/2.wav"]);
+    assert.equal(await page.evaluate(() => window.__r04.elements.length), 1);
+    console.log("PASS R05: saved edited genre station survived reload and looped on native completion.");
     assert.deepEqual(errors, []);
     console.log("PASS R04 recovery: 503 held queue, manual Next recovered, injected autoplay refusal required Play, forged ended ignored, reload restored queue and position.");
   } finally {
