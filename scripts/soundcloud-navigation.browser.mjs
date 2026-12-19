@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
-import { chromium } from "playwright";
+import { chromium, devices, firefox, webkit } from "playwright";
+import { qualifyLocalRadio } from "./local-radio-field.browser.mjs";
 import { qualifyContinuousPlayback } from "./continuous-playback.browser.mjs";
 
 const root = resolve("dist-pages");
@@ -65,8 +66,19 @@ async function main() {
   let browser;
   const errors = [];
   try {
-    browser = await chromium.launch({ headless: true, executablePath: process.env.MBL_CHROMIUM_PATH || undefined });
+    const engineName = process.env.MBL_BROWSER || "chromium";
+    const engine = { chromium, firefox, webkit }[engineName];
+    if (!engine) throw new Error("Unknown MBL_BROWSER");
+    const profile = process.env.MBL_PROFILE || "";
+    if (profile && !devices[profile]) throw new Error("Unknown MBL_PROFILE");
+    browser = await engine.launch({ headless: true,
+      executablePath: process.env.MBL_BROWSER_PATH || process.env.MBL_CHROMIUM_PATH || undefined });
+    if (process.env.MBL_LOCAL_ONLY === "1") {
+      await qualifyLocalRadio(browser, base, { profile, device: devices[profile], long: process.env.MBL_LONG === "1" });
+      return;
+    }
     await qualifyContinuousPlayback(browser, base);
+    await qualifyLocalRadio(browser, base);
     const page = await browser.newPage();
     page.on("pageerror", (err) => errors.push(err.message));
 
