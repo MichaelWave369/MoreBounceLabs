@@ -129,3 +129,158 @@ test("the December catalog refresh retains all verified Suno releases in order",
     }
   }
 });
+
+const holidayRefresh = [
+  [
+    "The Council of Bounce",
+    "8ff4dcf9-b92a-4a6f-9a43-b68e18ae5376",
+    18
+  ],
+  [
+    "STUDIO 34 & ½ - The Funky Accidents",
+    "17aa0d1a-1f54-4e34-ac52-be8ba7e56cc5",
+    18
+  ],
+  [
+    "STUDIO69: The Extended Mixes",
+    "df1001ee-40d8-445a-a536-63b351cdc416",
+    18
+  ],
+  [
+    "Monday Reese: THE NOIR BLANKET",
+    "62c3f6a2-f56e-48db-b2b7-4932479f724d",
+    18
+  ],
+  [
+    "Limit Annihilation",
+    "a33fc53d-0a82-4cb1-b6eb-722443d3d3ca",
+    24
+  ],
+  [
+    "ΦHOME369 — The Infinite Soundscape",
+    "a67ccec1-d759-4231-9d1d-fef14a578183",
+    96
+  ],
+  [
+    "RAVE369: Warehouse '98",
+    "8e8b33dc-00a8-42c7-8efc-2b5a9f7b8fd9",
+    54
+  ],
+  [
+    "REDZONE369: The First Transmission",
+    "8bca9eb0-8f81-426a-a352-de42c1cc7b9d",
+    18
+  ],
+  [
+    "I AM the Drop",
+    "bbb4870c-386a-4010-974e-12265a30bd20",
+    18
+  ],
+  [
+    "Friday Night Shuffle",
+    "84db5dc1-3b8c-4cc3-a814-6e95a2862110",
+    9
+  ],
+  [
+    "Disco Destruction",
+    "fd326370-1e68-4d94-8374-664cd9f8ad7d",
+    9
+  ],
+  [
+    "A Cup of Reese",
+    "f883650a-8052-4890-9b4f-bf2fc9af382a",
+    12
+  ],
+  [
+    "Miami Breaks",
+    "2b9ec1e0-b36a-48fd-b066-b39143cda8a4",
+    12
+  ],
+  [
+    "Bounce Connection",
+    "9f9bca3a-79cb-4f02-9e42-bb252d3b59d8",
+    12
+  ],
+  [
+    "Outer Orbit",
+    "e5618b0d-eeda-4e34-8d0f-ff54cae33856",
+    9
+  ],
+  [
+    "Telos Rising",
+    "3dcac4ef-0fc0-4248-9d9f-934327d122bd",
+    12
+  ],
+  [
+    "AbraxasaxarbA",
+    "bb9253c2-20a8-489a-925a-178d9c59b73b",
+    18
+  ],
+  [
+    "Atomic Afterglow II",
+    "317f164e-1e97-4dc2-9e8f-a0a08b974301",
+    24
+  ],
+  [
+    "Non Stop Future Disco Dork 6K",
+    "1aabafcd-7f1b-4c20-8887-41a1820131b9",
+    9
+  ],
+  [
+    "Φ — The Eternal Resonance",
+    "1563309d-a384-45ad-aae2-79e90f99e07c",
+    18
+  ],
+  [
+    "PhiChord Transmissions",
+    "ef2eef1d-c64a-45ca-a9bb-b4e4e12c71c0",
+    12
+  ],
+  [
+    "Light Melodies",
+    "86dc3772-f6e8-40ad-91af-b42330f8b948",
+    13
+  ],
+  [
+    "Coherence",
+    "297568a3-9d8b-494c-ab40-00e350fc2a08",
+    18
+  ],
+  [
+    "Atomic Afterglow",
+    "13d75a30-db34-4bb6-bc5e-c1e2e2243965",
+    18
+  ],
+  [
+    "Atomic Afterglow III",
+    "2820c700-6ac8-464a-aabc-be3694766d51",
+    21
+  ]
+];
+
+test("the December 27 holiday catalog contains every verified new release", () => {
+  const snapshot = albums.slice(0, 71);
+  assert.equal(snapshot.length, 71);
+  assert.equal(snapshot.reduce((sum, album) => sum + album.tracks.length, 0), 1236);
+  assert.equal(new Set(snapshot.flatMap(album => album.tracks.map(track => track.sunoId))).size, 1227);
+  const added = snapshot.slice(46);
+  assert.deepEqual(added.map(a => [a.title, a.id.slice(5), a.tracks.length]), holidayRefresh);
+  assert.equal(added.reduce((sum, album) => sum + album.tracks.length, 0), 508);
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  for (const album of added) {
+    assert.match(album.id.slice(5), uuid);
+    assert.equal(album.suno, "https://suno.com/album/" + album.id.slice(5));
+    assert.equal(album.artist, "Mikey More Bounce");
+    assert.equal(album.year, "2026");
+    assert.match(album.cover, /^https:\/\/cdn[12]\.suno\.ai\//);
+    assert.equal(new Set(album.tracks.map(track => track.sunoId)).size, album.tracks.length);
+    for (const track of album.tracks) {
+      assert.ok(track.title?.trim());
+      assert.match(track.sunoId, uuid);
+      assert.equal(track.src, undefined);
+      if (track.duration !== undefined) assert.ok(Number.isFinite(track.duration) && track.duration > 0);
+      assert.equal(playbackSource(track).kind, "embed");
+      assert.equal(playbackSource(track).url, "https://suno.com/embed/" + track.sunoId);
+    }
+  }
+});
