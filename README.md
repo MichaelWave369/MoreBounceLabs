@@ -1,5 +1,14 @@
 # MoreBounceLabs
 
+## Current discography — December 27, 2026 (Pacific time)
+
+**71 Suno albums · 1,236 album-track placements (1,227 distinct Suno song IDs)** plus the preserved **18 SoundCloud archive albums · 200 album-track placements**. The two catalogs together document 89 releases and 1,436 track placements; placements are not necessarily unique recordings.
+
+The holiday refresh verifies 25 additional public albums (508 track placements) against the artist's authorized Suno album listings, including **The Council of Bounce**, **STUDIO 34 & ½ - The Funky Accidents**, **STUDIO69: The Extended Mixes**, **Monday Reese: THE NOIR BLANKET**, **Limit Annihilation**, **A Cup of Reese**, and the 96-cut **ΦHOME369 — The Infinite Soundscape**.
+
+The original 46 albums, their order, song IDs, links, artwork and metadata are unchanged. New albums are appended in public-release order (newest first within this batch), with official cover URLs and exact track IDs, including alternate takes. The new tracks use the official Suno embed; no direct audio stream URLs are added. Public playback remains subject to provider and browser behavior. The existing SoundCloud archive, radio, Decks, Writers and agent mix contracts remain untouched.
+
+
 A local-first music experience by **Mikey More Bounce**, with an album vault, listening lounge, visual lab, radio stations, two DJ decks, browser-local favorites and playlists, and a persistent player.
 
 ## PhiSkrit composition review (Desk)
